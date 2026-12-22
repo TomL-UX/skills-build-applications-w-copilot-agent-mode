@@ -86,11 +86,50 @@ export async function createTeam(input: unknown) {
 }
 
 export async function getLeaderboard() {
-  return [];
+  const entries = await Activity.aggregate([
+    { $group: { _id: '$team', totalPoints: { $sum: '$points' } } },
+    {
+      $lookup: {
+        from: Team.collection.name,
+        localField: '_id',
+        foreignField: '_id',
+        as: 'team',
+      },
+    },
+    { $unwind: '$team' },
+    {
+      $project: {
+        _id: 0,
+        teamName: '$team.name',
+        totalPoints: 1,
+      },
+    },
+    { $sort: { totalPoints: -1, teamName: 1 } },
+  ]);
+
+  return entries.map((entry, index) => ({ ...entry, rank: index + 1 }));
 }
 
-export async function suggestWorkouts(_userEmail: string) {
-  return Workout.find().limit(1).lean();
+export async function suggestWorkouts(userEmail: string) {
+  const user = await User.findOne({ email: userEmail }).lean();
+  if (!user) {
+    throw Object.assign(new Error('User not found'), { status: 400 });
+  }
+
+  const activity = await Activity.findOne({ user: user._id })
+    .sort({ occurredAt: -1 })
+    .lean();
+  const focus = activity?.type === 'strength'
+    ? 'strength'
+    : activity?.type === 'run' || activity?.type === 'cycle'
+      ? 'endurance'
+      : user.fitnessGoal;
+  const reason = activity
+    ? `Based on your ${activity.type} activity`
+    : `Based on your ${focus} fitness goal`;
+
+  const suggestions = await Workout.find({ focus }).lean();
+  return suggestions.map((suggestion) => ({ ...suggestion, reason }));
 }
 
 export { User };
